@@ -15,6 +15,20 @@
 
 ​		相信童年看过《机器人瓦力》电影的小伙伴一定都想拥有一台属于自己的瓦力，本教程就DIY瓦力所需的物料和控制程序开始，带着大家一起DIY一个瓦力机器人。我想没有男孩子能抵抗的住这集成声、光、电、动的小机器人玩具吧，寒假带着娃做一个，把隔壁小孩馋哭  哈哈。
 
+#### 网页遥控版固件（Uno + ESP32-C3）
+
+下载仓库 ZIP 并解压，或克隆仓库。在 Arduino IDE 中分别打开下面两个工程，每块板烧录一份。
+
+| 开发板 | 源码 | 作用 | 需要安装的 Arduino 库 |
+| --- | --- | --- | --- |
+| Arduino Uno R3 | [WalleUno.ino](firmware/WalleUno/WalleUno.ino) | 驱动 L298N 履带电机和 PCA9685 上的头、颈、手臂舵机 | Adafruit PWM Servo Driver Library 及其依赖 Adafruit BusIO |
+| 合宙 ESP32-C3 | [ESP32_Motor_H5.ino](firmware/ESP32_Motor_H5/ESP32_Motor_H5.ino) | 接收网页 MQTT 指令，经串口转发给 Uno | PubSubClient、ArduinoJson、EspSoftwareSerial |
+
+1. 在 ESP32-C3 工程目录内把 [secrets.example.h](firmware/ESP32_Motor_H5/secrets.example.h) 复制为 `secrets.h`。填入 Wi-Fi 名称、密码和自己的 `MQTT_TOPIC`。如果使用自建 MQTT 服务，也在这里填写服务器地址、端口和账号。
+2. Uno 在 Arduino IDE 中选 **Arduino Uno**。合宙 ESP32-C3 选 **ESP32C3 Dev Module**，将 **Flash Mode** 设为 **DIO**，**USB CDC On Boot** 设为 **Enabled**。分别编译并上传。
+3. 上传完成后，将 ESP32-C3 的 **GPIO1（TX）** 接 Uno 的 **D0（RX）**，两板共地。此版本只需单向传递指令，串口波特率为 **115200**。
+4. 网页连接同一 MQTT 服务。使用作者的网页时，在 Topic 输入框填写你的 B 站 UID，固件中的完整主题为 `bili/你的UID`。首次联调可先架空履带，确认前进和停止都能响应。这版 Uno 收到停止指令 `q` 才会主动停车，遥控断线时不会自动停车。
+
 #### 物料清单(BOM)
 
 | 序号 | 模块                           | 功能                       | 数量 | 参考价格（单价） | 参考价格（总价） | 备注                                        |
@@ -252,38 +266,9 @@ unzip /home/emqx/dist.zip
 
 
 
-   3.烧录ESP32_H5.ino程序到ESP32中
+5. 用 Arduino IDE 打开 [ESP32-C3 网页遥控源码](firmware/ESP32_Motor_H5/ESP32_Motor_H5.ino)。按上方「网页遥控版固件」说明准备 `secrets.h`，在其中填写 Wi-Fi 和 MQTT 配置，上传至 ESP32-C3。打开串口监视器，波特率设为 115200。
 
-- 打开 ESP32_H5.ino 文件，替换mqtt链接相关的参数
-
-```c++
-   // MQTT Broker
-   const char *mqtt_broker = "服务器ip或域名";
-   const char *topic = "订阅的topic";
-   const char *mqtt_username = "";
-   const char *mqtt_password = "";
-   const int mqtt_port = 1883;
-
-```
-
-- 参数替换完成后，烧录程序到ESP32中，打开串口监视器查看日志。
-- 打开H5控制页面，测试发送指令，并在串口监视器中查看。
-
-##### 考虑到这里部署H5页面对没接触过Linux的初学者可能会有些挑战、还有些小伙伴没有服务器的情况，所以如果不想搭建的话可以使用我分享出来的网站和MQTT服务器直接使用，为防止多个小伙伴一起使用时，串Topic的情况，使用时请务必按照格式替换Topic
-
-```c++
-H5控制页面地址：https://walle.werfamily.fun
-mqtt服务器：t.werfamily.fun
-Topic 替换为自己的topic防止与其他小伙伴冲突 格式为 bili/B站UID
-
-   // MQTT Broker
-   const char *mqtt_broker = "t.werfamily.fun";
-   const char *topic = "bili/你的B站UID";
-   const char *mqtt_username = "";
-   const char *mqtt_password = "";
-   const int mqtt_port = 1883;
-
-```
+如果使用自建服务，在网页上选择对应的协议、主机和端口，与固件订阅同一个 MQTT 主题。也可以使用[作者的网页控制器](https://walle.werfamily.fun)，固件的 MQTT 主机为 `t.werfamily.fun`，端口为 `1883`。使用自己的 `bili/UID` 主题，以免与其他机器人的指令混在一起。用网页发送一条指令，在串口监视器中查看是否收到。
 
 自己搭建：需要替换如下，协议、服务器地址、端口
 
@@ -386,9 +371,9 @@ ESP32 C3开发板                      Arduino UNO开发板
 
    5V     --------------------------      5V
 
-   IO00   --------------------------      TX
+   IO00 (RX)    网页遥控版无需连接
 
-   IO01   --------------------------      RX
+   IO01 (TX) ----------------------->    D0 (RX)
 
 ```
 
@@ -509,156 +494,11 @@ void loop() {
 
 
 
-#### H5页面控制方式的ESP32 C3代码（推荐，连接很稳定）
+#### H5页面控制方式的ESP32 C3代码
 
-百度网盘链接：https://pan.baidu.com/s/1HEGymdvOeyf_LJFmb-WZXg?pwd=qh1i
+[打开 ESP32-C3 网页遥控源码](firmware/ESP32_Motor_H5/ESP32_Motor_H5.ino)。这个工程接收网页指令，兼容 `command` 和旧版 `commend` 两种字段，并在 MQTT 重连后重新订阅主题。对应的 [Uno 主控源码](firmware/WalleUno/WalleUno.ino) 负责执行履带和关节动作。
 
-```c++
-/**
- * @author     B站 李不胖谁胖
- * @version    1.0.0
- * @date       2024-01-14
- */
-#include <WiFi.h>
-#include <PubSubClient.h>
-#include <SoftwareSerial.h>
-#include <ArduinoJson.h>  // JSON解析库
-#include <string.h>
-SoftwareSerial uart1(6,7);//RX=6,TX=7
-// WiFi
-const char *ssid = "VACA"; // Enter your WiFi name
-const char *password = "vaca9999";  // Enter WiFi password
-
-// MQTT Broker
-const char *mqtt_broker = "t.werfamily.fun";
-const char *topic = "bili/423212190";
-const char *mqtt_username = "";
-const char *mqtt_password = "";
-const int mqtt_port = 1883;
-// 合宙ESP32 C3板载Led引脚
-const int board_led_left = 12;
-const int board_led_right = 13;
-WiFiClient espClient;
-PubSubClient client(espClient);
-
-void setup() {
- // 初始化串口
- Serial.begin(115200);
- uart1.begin(115200);
- Serial1.begin(115200, SERIAL_8N1, 0, 1);
- pinMode(board_led_left, OUTPUT);
- pinMode(board_led_right, OUTPUT);
- digitalWrite(board_led_left, HIGH);
- digitalWrite(board_led_right, LOW);
- pinMode(10, OUTPUT);
- digitalWrite(10, LOW);
- // 连接wifi
- WiFi.begin(ssid, password);
- while (WiFi.status() != WL_CONNECTED) {
-     delay(500);
-     Serial.println("Connecting to WiFi..");
- }
- Serial.println("Connected to the WiFi network");
- // 连接mqtt broker
- client.setServer(mqtt_broker, mqtt_port);
- client.setCallback(callback);
- while (!client.connected()) {
-     String client_id = "esp32-client-";
-     client_id += String(WiFi.macAddress());
-     Serial.printf("The client %s connects to the public mqtt broker\n", client_id.c_str());
-     if (client.connect(client_id.c_str(), mqtt_username, mqtt_password)) {
-         Serial.println("Mqtt broker已连接");
-     } else {
-         Serial.print("Mqtt broker连接失败 state:");
-         Serial.print(client.state());
-         delay(2000);
-     }
- }
- // 发送消息 
- client.publish(topic, "Hi EMQX I'm ESP32");
- // 订阅消息topic
- client.subscribe(topic);
-}
-
-// led交替闪烁
-void setLed() {
-  int currentLevelLeft = digitalRead(board_led_left);
-  int currentLevelRight = digitalRead(board_led_right);
-  if (currentLevelLeft == LOW) {
-    digitalWrite(board_led_left, HIGH);
-  }
-  if (currentLevelLeft == HIGH) {
-    digitalWrite(board_led_left, LOW);
-  }
-  if (currentLevelRight == LOW) {
-    digitalWrite(board_led_right, HIGH);
-  }
-  if (currentLevelRight == HIGH) {
-    digitalWrite(board_led_right, LOW);
-  }
-}
-
-// 处理瓦力眼睛红色激光灯
-void handlerRedLed(String msg) {
-  String ledLow = "0";
-  String ledHigh = "1";
-  if (ledHigh == msg) {
-    digitalWrite(10, HIGH);
-  }
-  if (ledLow == msg) {
-    digitalWrite(10, LOW);
-  }
-}
-
-// mqtt回调
-void callback(char *topic, byte *payload, unsigned int length) {
-  Serial.print("Message arrived in topic: ");
-  Serial.println(topic);
-  Serial.print("Message:");
-  String msg = "";
-  for (int i = 0; i < length; i++) {
-    msg.concat((char)payload[i]);
-  }
-  Serial.println(msg);
-  // 解析JSON消息
-  char *msgBody;                                               // 创建指向char类型的指针变量
-  int len = msg.length();                                      // 获取字符串长度
-  msgBody = new char[len + 1];                                 // 分配足够大小的内存空间（加上结尾的'\0'）
-  strcpy(msgBody, msg.c_str());                                // 将字符串复制到char*变量中
-  const size_t capacity = JSON_OBJECT_SIZE(1) + 60;            // 根据JSON结构调整容量大小
-  StaticJsonDocument<256> doc;                                 // 创建一个静态大小为 256 字节的 JsonDocument 对象
-  DeserializationError error = deserializeJson(doc, msgBody);  // 将 JSON 字符串反序列化到 JsonDocument
-  if (error) {
-    Serial.print("deserializeJson() failed with code ");
-    Serial.println(error.c_str());
-    return;
-  }
-  String commend = doc["commend"];  // 获取名称属性值
-  String value = doc["value"];      // 获取年龄属性值
-  Serial.print("指令: ");
-  Serial.println(commend);
-  Serial.print("参数值: ");
-  Serial.println(value);
-  // 处理瓦力眼睛红色激光灯
-  handlerRedLed(commend);
-  // 向arduino uno透传数据
-  Serial1.println(commend);
-  // 板载Led交替闪亮
-  setLed();
-}
-
-void loop() {
-  client.loop();
-  // 接收到语音模块的之后后向Arduino UNO透传指令
-  if(uart1.available()>0){
-    char commend = uart1.read();
-    Serial1.println(commend);
-  }
-}
-
-```
-
-
+[旧版示例（百度网盘）](https://pan.baidu.com/s/1HEGymdvOeyf_LJFmb-WZXg?pwd=qh1i)
 
 #### Blinker控制方式的ESP32 C3代码（连接可能不稳定）
 
@@ -1141,363 +981,9 @@ PCA9685舵机驱动板                   Arduino UNO开发板
 
 ```
 
-使用前请先确保Arduino IDE已安装了Adafruit PWM Servo Driver Library库
+安装 **Adafruit PWM Servo Driver Library** 及其依赖后，打开 [Uno 主控源码](firmware/WalleUno/WalleUno.ino)。该工程包含履带和舵机控制，可直接搭配上面的 ESP32-C3 网页遥控工程使用。
 
-Arduino UNO舵机控制代码
-
-百度网盘地址：链接：https://pan.baidu.com/s/1U4rW1MrFWgN5JhVQwd_Qtg?pwd=rghc
-
-```c++
-/**
- * @author     B站 李不胖谁胖
- * @version    1.0.0
- * @date       2024-01-20
- */
-#include <Adafruit_PWMServoDriver.h>
-// Servo shield controller class - assumes default address 0x40
-Adafruit_PWMServoDriver pwm = Adafruit_PWMServoDriver();
-//控制头俯仰
-double servo_0_min_angle = 0;
-double servo_0_max_angle = 120;
-double servo_0_current_angle = 0;
-
-//控制头旋转
-double servo_1_min_angle = 45;
-double servo_1_max_angle = 165;
-double servo_1_current_angle = 105;
-
-//控制脖子俯仰
-double servo_2_min_angle = 0;
-double servo_2_max_angle = 50;
-double servo_2_current_angle = 0;
-
-//控制左手
-double servo_5_min_angle = 20;
-double servo_5_max_angle = 100;
-double servo_5_current_angle = 100;
-
-//控制右手
-double servo_7_min_angle = 100;
-double servo_7_max_angle = 180;
-double servo_7_current_angle = 100;
-
-// 前进
-void handleForward(){
-  digitalWrite(6, HIGH);
-  digitalWrite(7, LOW);
-  digitalWrite(8, HIGH);
-  digitalWrite(9, LOW);
-}
-
-// 后退
-void handleFallback(){
-  digitalWrite(6, LOW);
-  digitalWrite(7, HIGH);
-  digitalWrite(8, LOW);
-  digitalWrite(9, HIGH);
-}
-
-// 左转
-void handleTurnLeft(){
-  digitalWrite(6, HIGH);
-  digitalWrite(7, LOW);
-  digitalWrite(8, LOW);
-  digitalWrite(9, HIGH);
-}
-
-// 右转
-void handleTurnRight(){
-  digitalWrite(6, LOW);
-  digitalWrite(7, HIGH);
-  digitalWrite(8, HIGH);
-  digitalWrite(9, LOW);
-}
-
-// 停止
-void handleStop(){
-  digitalWrite(6, HIGH);
-  digitalWrite(7, HIGH);
-  digitalWrite(8, HIGH);
-  digitalWrite(9, HIGH);
-}
-
-// 控制舵机转动
-void slowSetServoPulse(uint8_t n, double step, double current, double min, double max) {
-    double min_pulse = getServoPulse(min);
-    double max_pulse = getServoPulse(max);
-    double current_pulse = getServoPulse(current);
-    double target_pulse = getServoPulse(current + step);
-    Serial.print("min_pulse:");
-    Serial.println(min_pulse);
-    Serial.print("max_pulse:");
-    Serial.println(max_pulse);
-    Serial.print("target_pulse:");
-    Serial.println(target_pulse);
-    Serial.print("current_pulse:");
-    Serial.println(current_pulse);
-    if(current_pulse == target_pulse){
-      Serial.println("current_pulse == target_pulse:");
-       return;
-    }
-
-    if(target_pulse > max_pulse || target_pulse < min_pulse){
-      Serial.println("outof_pulse:");
-       return;
-    }
-    
-    if(current_pulse > target_pulse){
-      for(int pulseLength = (int)(current_pulse - 1); pulseLength >= target_pulse ; pulseLength--){
-        pwm.setPWM(n, 0, pulseLength);
-        //servo_1_current_angle = pulseLength;
-        Serial.print("--current_pulse:");
-        Serial.println(pulseLength);
-        delay(6);
-      }
-    }
-    if(current_pulse < target_pulse){
-      for(int pulseLength = (int)(current_pulse + 1); pulseLength <= target_pulse ; pulseLength++){
-        pwm.setPWM(n, 0, pulseLength);
-        //servo_1_current_angle = pulseLength;
-        Serial.print("++current_pulse:");
-        Serial.println(pulseLength);
-        delay(6);
-      }
-    }
-       Serial.print("servo:");
-       Serial.println(n);
-       Serial.print("current_angle:");
-    if(n==0){
-      servo_0_current_angle += step;
-       Serial.println(servo_0_current_angle);
-    }
-    if(n==1){
-      servo_1_current_angle += step;
-       Serial.println(servo_1_current_angle);
-    }
-    if(n==2){
-      servo_2_current_angle += step;
-       Serial.println(servo_2_current_angle);
-    }
-    if(n==5){
-      servo_5_current_angle += step;
-       Serial.println(servo_5_current_angle);
-    }
-    if(n==7){
-      servo_7_current_angle += step;
-       Serial.println(servo_7_current_angle);
-    }
-    delay(100);
-}
-
- double getServoPulse(double angle) {
-  double pulse = angle;
-   pulse = pulse/90 + 0.5;
-   double pulselength;
-   pulselength = 1000000;   // 1,000,000 us per second
-   pulselength /= 50;   // 50 Hz
-   pulselength /= 4096;  // 12 bits of resolution
-   pulse *= 1000;
-   pulse /= pulselength;
-   Serial.print("getServoPulse pulse:");
-   Serial.println(pulse);
-   return pulse;
- }
-
- //设置9g舵机角度
- void servo_9g_write(uint8_t n,int Angle)
- {
-   double pulse = Angle;
-   pulse = pulse/90 + 0.5;
-   setServoPulse(n,pulse);//0到180度映射为0.5到2.5ms
- }
- 
-  void setServoPulse(uint8_t n, double pulse) {
-   double pulselength;
-   pulselength = 1000000;   // 1,000,000 us per second
-   pulselength /= 50;   // 50 Hz
-   pulselength /= 4096;  // 12 bits of resolution
-   pulse *= 1000;
-   pulse /= pulselength;
-   Serial.print("pulse:");
-   Serial.println(pulse);
-   pwm.setPWM(n, 0, pulse);
- }
-
- void demoAction(){
- slowSetServoPulse(0, 90-servo_0_current_angle, servo_0_current_angle,servo_0_min_angle,servo_0_max_angle);
- slowSetServoPulse(1, 75-servo_1_current_angle, servo_1_current_angle,servo_1_min_angle,servo_1_max_angle);
- slowSetServoPulse(5, 50-servo_5_current_angle, servo_5_current_angle,servo_5_min_angle,servo_5_max_angle);
- slowSetServoPulse(7, 100-servo_7_current_angle, servo_7_current_angle,servo_7_min_angle,servo_7_max_angle);
- delay(1000);
- slowSetServoPulse(0, 0-servo_0_current_angle, servo_0_current_angle,servo_0_min_angle,servo_0_max_angle);
- slowSetServoPulse(1, 135-servo_1_current_angle, servo_1_current_angle,servo_1_min_angle,servo_1_max_angle);
- slowSetServoPulse(5, 100-servo_5_current_angle, servo_5_current_angle,servo_5_min_angle,servo_5_max_angle);
- slowSetServoPulse(7, 150-servo_7_current_angle, servo_7_current_angle,servo_7_min_angle,servo_7_max_angle);
- delay(2000);
- slowSetServoPulse(0, 90-servo_0_current_angle, servo_0_current_angle,servo_0_min_angle,servo_0_max_angle);
- slowSetServoPulse(1, 75-servo_1_current_angle, servo_1_current_angle,servo_1_min_angle,servo_1_max_angle);
- slowSetServoPulse(5, 50-servo_5_current_angle, servo_5_current_angle,servo_5_min_angle,servo_5_max_angle);
- slowSetServoPulse(7, 100-servo_7_current_angle, servo_7_current_angle,servo_7_min_angle,servo_7_max_angle);
- delay(1000);
- slowSetServoPulse(0, 0-servo_0_current_angle, servo_0_current_angle,servo_0_min_angle,servo_0_max_angle);
- slowSetServoPulse(1, 135-servo_1_current_angle, servo_1_current_angle,servo_1_min_angle,servo_1_max_angle);
- slowSetServoPulse(5, 100-servo_5_current_angle, servo_5_current_angle,servo_5_min_angle,servo_5_max_angle);
- slowSetServoPulse(7, 150-servo_7_current_angle, servo_7_current_angle,servo_7_min_angle,servo_7_max_angle);
- delay(2000);
-}
-
-// 处理动作
-void handleMotorAction(char commend){
-  if(commend == '\n' || commend == '\r'){
-    return;
-  }
-  Serial.print("commend:");
-  Serial.print(commend);
-  Serial.println();
-
-  switch (commend){
-    case 'w':
-      // 如果指令为前进
-      handleForward();
-        break;
-    case 's':
-      // 如果指令为后退
-      handleFallback();
-        break;
-    case 'a':
-      // 如果指令为左转
-      handleTurnLeft();
-        break;
-    case 'd':
-      // 如果指令为右转
-      handleTurnRight();
-        break;
-    case 'q':
-      // 如果指令为停止
-      handleStop();
-        break;
-    case 'k':
-      // 抬脖子
-      slowSetServoPulse(2, -25, servo_2_current_angle,servo_2_min_angle,servo_2_max_angle);
-        break; 
-    case 'i': 
-      // 低脖子
-      slowSetServoPulse(2, 25, servo_2_current_angle,servo_2_min_angle,servo_2_max_angle);
-        break;
-    case 'j':
-      // 左转头
-      slowSetServoPulse(1, -30, servo_1_current_angle,servo_1_min_angle,servo_1_max_angle);
-        break;
-    case 'l': 
-      // 右转头
-      slowSetServoPulse(1, 30, servo_1_current_angle,servo_1_min_angle,servo_1_max_angle);
-        break;
-    case 'r': 
-      // 抬头
-      slowSetServoPulse(0, 40, servo_0_current_angle,servo_0_min_angle,servo_0_max_angle);
-        break;
-    case 'f': 
-      // 低头
-     slowSetServoPulse(0, -40, servo_0_current_angle,servo_0_min_angle,servo_0_max_angle);
-        break;
-    case 't':
-      // 左手上
-      slowSetServoPulse(5, -20, servo_5_current_angle,servo_5_min_angle,servo_5_max_angle);
-        break;
-    case 'g':
-      // 左手下
-      slowSetServoPulse(5, 20, servo_5_current_angle,servo_5_min_angle,servo_5_max_angle);
-        break;
-    case 'y':
-      // 右手上
-      slowSetServoPulse(7, 20, servo_7_current_angle,servo_7_min_angle,servo_7_max_angle);
-        break;
-    case 'h':
-      // 右手下
-      slowSetServoPulse(7, -20, servo_7_current_angle,servo_7_min_angle,servo_7_max_angle);
-        break;
-    case 'z':
-      // 播放音乐4
-      //myDFPlayer.playMp3Folder(4);
-        break;
-    case '1':
-      // 播放音乐6
-      //myDFPlayer.playMp3Folder(6);
-        break;
-    case '2':
-      // 动作编组1
-      demoAction();
-        break;
-    case '3':
-      // 复位
-      resetServo();
-        break;
-    default:
-        // 如果不匹配任何指令 不进行操作
-        break;
-  }
-}
-
-void initMotor(){
-  // 定义6、7、8、9引脚模式
-  pinMode(6, OUTPUT);
-  pinMode(7, OUTPUT);
-  pinMode(8, OUTPUT);
-  pinMode(9, OUTPUT);
-  // 初始化时履带为停止状态 所以给6、7、8、9引脚输出高电平
-  digitalWrite(6, HIGH);
-  digitalWrite(7, HIGH);
-  digitalWrite(8, HIGH);
-  digitalWrite(9, HIGH);
-}
-
-// 关节复位
-void resetServo(){
-  slowSetServoPulse(0, 0-servo_0_current_angle, servo_0_current_angle,servo_0_min_angle,servo_0_max_angle);
-  slowSetServoPulse(1, 105-servo_1_current_angle, servo_1_current_angle,servo_1_min_angle,servo_1_max_angle);
-  slowSetServoPulse(2, 0-servo_2_current_angle, servo_2_current_angle,servo_2_min_angle,servo_2_max_angle);
-  slowSetServoPulse(5, 100-servo_5_current_angle, servo_5_current_angle,servo_5_min_angle,servo_5_max_angle);
-  slowSetServoPulse(7, 100-servo_7_current_angle, servo_7_current_angle,servo_7_min_angle,servo_7_max_angle);
-}
-void servoSetUp(){
-  servo_9g_write(0,0);//控制头俯仰
-  servo_9g_write(1,105);//控制头旋转
-  servo_9g_write(2,0);//控制脖子俯仰
-  // servo_9g_write(3,0);//控制右眼
-  // servo_9g_write(4,0);//控制左眼
-  servo_9g_write(5,100);//控制左手
-  servo_9g_write(7,100);//控制右手
-}
-void initServo(){
-  // Communicate with servo shield (Analog servos run at ~60Hz)
-	pwm.begin();
-	pwm.setPWMFreq(50);
-  servoSetUp();
-}
-
-void setup() {
-  // put your setup code here, to run once:
-  // 初始化串口
-  Serial.begin(115200);
-  initMotor();
-  initServo();
-  servoSetUp();
-}
-
-void loop() {
-  // put your main code here, to run repeatedly:
-  // 如果串口接收到了控制指令则读取指令并做出相应的动作
-  if (Serial.available() > 0) {
-    char commend =  Serial.read();
-     handleMotorAction(commend);
-  }
-}
-
-
-
-```
-
-
+[旧版示例（百度网盘）](https://pan.baidu.com/s/1U4rW1MrFWgN5JhVQwd_Qtg?pwd=rghc)
 
 #### 四、扩展模块（选配）
 

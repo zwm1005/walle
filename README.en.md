@@ -12,6 +12,20 @@ If you grew up watching *WALL-E*, you might have wanted a little robot of your o
 
 [Parts list](#bill-of-materials) · [Remote control](#1-remote-control) · [Track motors](#2-track-motors) · [Servos](#3-servo-control) · [Optional modules](#4-optional-modules) · [Troubleshooting](#troubleshooting)
 
+## Web control firmware
+
+Download and extract the repository ZIP, or clone the repository. Open each sketch in the Arduino IDE and upload it to the board listed below.
+
+| Board | Sketch | Role | Arduino libraries |
+| --- | --- | --- | --- |
+| Arduino Uno R3 | [WalleUno.ino](firmware/WalleUno/WalleUno.ino) | Drives the tracks through the L298N and the head, neck, and arm servos through the PCA9685 | Adafruit PWM Servo Driver Library and its Adafruit BusIO dependency |
+| LuatOS ESP32-C3 | [ESP32_Motor_H5.ino](firmware/ESP32_Motor_H5/ESP32_Motor_H5.ino) | Receives MQTT commands from the web controller and forwards them to the Uno over UART | PubSubClient, ArduinoJson, EspSoftwareSerial |
+
+1. In the ESP32-C3 sketch folder, copy [secrets.example.h](firmware/ESP32_Motor_H5/secrets.example.h) to `secrets.h`. Fill in your Wi-Fi name, password, and a unique `MQTT_TOPIC`. If you run your own broker, set its host, port, and credentials here too.
+2. In the Arduino IDE, select **Arduino Uno** for the Uno. For the LuatOS board, select **ESP32C3 Dev Module**, set **Flash Mode** to **DIO**, and enable **USB CDC On Boot**. Compile and upload each sketch.
+3. After uploading, connect **GPIO1 (TX)** on the ESP32-C3 to **D0 (RX)** on the Uno and connect the grounds. Commands travel one way at **115200 baud**.
+4. Connect the web controller to the same broker. On the author's controller, enter your Bilibili UID in the topic field and use `bili/YOUR_BILIBILI_UID` as the full topic in the firmware. For the first test, lift the tracks clear of the ground and check that forward and stop both work. The Uno needs a stop command (`q`) to halt the tracks and will continue driving if the remote disconnects.
+
 ## Bill of materials
 
 Reference prices are in Chinese yuan (CNY).
@@ -219,35 +233,11 @@ unzip /home/emqx/dist.zip
  nginx -s reload
 ```
 
-**5. Upload `ESP32_H5.ino` to the ESP32.** Open the sketch and set the MQTT broker address, topic, port, and any credentials for your installation.
-
-```cpp
-// MQTT Broker
-const char *mqtt_broker = "YOUR_BROKER_IP_OR_HOSTNAME";
-const char *topic = "YOUR_MQTT_TOPIC";
-const char *mqtt_username = "";
-const char *mqtt_password = "";
-const int mqtt_port = 1883;
-```
-
-Upload the sketch and open the Arduino Serial Monitor. Send a test command from the web controller and watch for it in the serial log.
+**5. Upload the [ESP32-C3 web controller sketch](firmware/ESP32_Motor_H5/ESP32_Motor_H5.ino).** Create `secrets.h` as described in [Web control firmware](#web-control-firmware). Set your Wi-Fi and MQTT details, upload the sketch, and open the Serial Monitor at 115200 baud. Send a command from the web controller and look for it in the log.
 
 #### Use the author's hosted controller
 
-If you're new to Linux or don't have a server, you can use the web controller and MQTT broker I set up for this project. Give your robot its own topic so its commands stay separate from other builders' commands. Replace `YOUR_BILIBILI_UID` with your own numeric Bilibili user ID.
-
-```cpp
-// Web controller: https://walle.werfamily.fun
-// MQTT broker: t.werfamily.fun
-// Use your own topic, in the form bili/YOUR_BILIBILI_UID
-
-   // MQTT Broker
-   const char *mqtt_broker = "t.werfamily.fun";
-   const char *topic = "bili/YOUR_BILIBILI_UID";
-   const char *mqtt_username = "";
-   const char *mqtt_password = "";
-   const int mqtt_port = 1883;
-```
+If you're new to Linux or don't have a server, you can use the [author's web controller](https://walle.werfamily.fun) and MQTT broker (`t.werfamily.fun`, port `1883`). Set your firmware topic to `bili/YOUR_BILIBILI_UID`, substituting your own numeric Bilibili UID so your robot receives its own commands.
 
 For a **self-hosted controller**, set the protocol, server address, and port for your installation as shown below.
 
@@ -326,8 +316,8 @@ L298N module                          Arduino Uno
 ESP32-C3                              Arduino Uno
    GND    --------------------------     GND
    5V     --------------------------      5V
-   IO00   --------------------------      TX
-   IO01   --------------------------      RX
+   IO00 (RX)    Unused by the web controller
+   IO01 (TX) ----------------------->    D0 (RX)
 ```
 
 ### 2.3 Arduino Uno track-motor sketch
@@ -444,151 +434,9 @@ void loop() {
 
 ### ESP32-C3 sketch for the web controller
 
-I recommend this version because the connection was stable in my build. Set the Wi-Fi name, password, and MQTT topic for your robot before uploading. [Download the web-controller sketch from Baidu Netdisk](https://pan.baidu.com/s/1HEGymdvOeyf_LJFmb-WZXg?pwd=qh1i)
+[Open the ESP32-C3 web controller sketch](firmware/ESP32_Motor_H5/ESP32_Motor_H5.ino). It accepts both the current `command` field and the older `commend` spelling, and resubscribes to the topic after reconnecting to MQTT. The paired [Uno sketch](firmware/WalleUno/WalleUno.ino) executes the track and joint commands.
 
-```cpp
-/**
- * @author     李不胖谁胖 (Bilibili)
- * @version    1.0.0
- * @date       2024-01-14
- */
-#include <WiFi.h>
-#include <PubSubClient.h>
-#include <SoftwareSerial.h>
-#include <ArduinoJson.h>  // JSON parser
-#include <string.h>
-SoftwareSerial uart1(6,7);//RX=6,TX=7
-// WiFi
-const char *ssid = "YOUR_WIFI_SSID"; // Enter your WiFi name
-const char *password = "YOUR_WIFI_PASSWORD";  // Enter WiFi password
-
-// MQTT Broker
-const char *mqtt_broker = "t.werfamily.fun";
-const char *topic = "bili/YOUR_BILIBILI_UID";
-const char *mqtt_username = "";
-const char *mqtt_password = "";
-const int mqtt_port = 1883;
-// Onboard LED pins on the LuatOS ESP32-C3
-const int board_led_left = 12;
-const int board_led_right = 13;
-WiFiClient espClient;
-PubSubClient client(espClient);
-
-void setup() {
- // Initialize the serial port
- Serial.begin(115200);
- uart1.begin(115200);
- Serial1.begin(115200, SERIAL_8N1, 0, 1);
- pinMode(board_led_left, OUTPUT);
- pinMode(board_led_right, OUTPUT);
- digitalWrite(board_led_left, HIGH);
- digitalWrite(board_led_right, LOW);
- pinMode(10, OUTPUT);
- digitalWrite(10, LOW);
- // Connect to Wi-Fi
- WiFi.begin(ssid, password);
- while (WiFi.status() != WL_CONNECTED) {
-     delay(500);
-     Serial.println("Connecting to WiFi..");
- }
- Serial.println("Connected to the WiFi network");
- // Connect to the MQTT broker
- client.setServer(mqtt_broker, mqtt_port);
- client.setCallback(callback);
- while (!client.connected()) {
-     String client_id = "esp32-client-";
-     client_id += String(WiFi.macAddress());
-     Serial.printf("The client %s connects to the public mqtt broker\n", client_id.c_str());
-     if (client.connect(client_id.c_str(), mqtt_username, mqtt_password)) {
-         Serial.println("Connected to the MQTT broker");
-     } else {
-         Serial.print("MQTT broker connection failed. State: ");
-         Serial.print(client.state());
-         delay(2000);
-     }
- }
- // Publish a message
- client.publish(topic, "Hi EMQX I'm ESP32");
- // Subscribe to the command topic
- client.subscribe(topic);
-}
-
-// Alternate the onboard LEDs
-void setLed() {
-  int currentLevelLeft = digitalRead(board_led_left);
-  int currentLevelRight = digitalRead(board_led_right);
-  if (currentLevelLeft == LOW) {
-    digitalWrite(board_led_left, HIGH);
-  }
-  if (currentLevelLeft == HIGH) {
-    digitalWrite(board_led_left, LOW);
-  }
-  if (currentLevelRight == LOW) {
-    digitalWrite(board_led_right, HIGH);
-  }
-  if (currentLevelRight == HIGH) {
-    digitalWrite(board_led_right, LOW);
-  }
-}
-
-// Control WALL-E's red eye light
-void handlerRedLed(String msg) {
-  String ledLow = "0";
-  String ledHigh = "1";
-  if (ledHigh == msg) {
-    digitalWrite(10, HIGH);
-  }
-  if (ledLow == msg) {
-    digitalWrite(10, LOW);
-  }
-}
-
-// MQTT message callback
-void callback(char *topic, byte *payload, unsigned int length) {
-  Serial.print("Message arrived in topic: ");
-  Serial.println(topic);
-  Serial.print("Message:");
-  String msg = "";
-  for (int i = 0; i < length; i++) {
-    msg.concat((char)payload[i]);
-  }
-  Serial.println(msg);
-  // Parse the JSON message
-  char *msgBody;                                               // Declare a pointer to the message buffer
-  int len = msg.length();                                      // Get the message length
-  msgBody = new char[len + 1];                                 // Allocate space for the message and its null terminator
-  strcpy(msgBody, msg.c_str());                                // Copy the message into the character buffer
-  const size_t capacity = JSON_OBJECT_SIZE(1) + 60;            // Adjust the capacity to suit the JSON structure
-  StaticJsonDocument<256> doc;                                 // Create a 256-byte JSON document
-  DeserializationError error = deserializeJson(doc, msgBody);  // Deserialize the message into the document
-  if (error) {
-    Serial.print("deserializeJson() failed with code ");
-    Serial.println(error.c_str());
-    return;
-  }
-  String commend = doc["commend"];  // Read the command field
-  String value = doc["value"];      // Read the value field
-  Serial.print("Command: ");
-  Serial.println(commend);
-  Serial.print("Value: ");
-  Serial.println(value);
-  // Control WALL-E's red eye light
-  handlerRedLed(commend);
-  // Forward the command to the Arduino Uno
-  Serial1.println(commend);
-  // Alternate the onboard LEDs
-  setLed();
-}
-
-void loop() {
-  client.loop();
-  // Forward commands from the voice module to the Arduino Uno
-  if(uart1.available()>0){
-    char commend = uart1.read();
-    Serial1.println(commend);
-  }
-}
-```
+[Earlier example on Baidu Netdisk](https://pan.baidu.com/s/1HEGymdvOeyf_LJFmb-WZXg?pwd=qh1i)
 
 ### ESP32-C3 sketch for Blinker
 
@@ -1058,354 +906,9 @@ PCA9685 servo driver                  Arduino Uno
   VCC     --------------------------      5V
 ```
 
-Install **Adafruit PWM Servo Driver Library** in the Arduino IDE before uploading the following Uno sketch. [Download the servo sketch from Baidu Netdisk](https://pan.baidu.com/s/1U4rW1MrFWgN5JhVQwd_Qtg?pwd=rghc)
+Install **Adafruit PWM Servo Driver Library** and its dependencies, then open the [Uno sketch](firmware/WalleUno/WalleUno.ino). It controls both the tracks and the servos and works with the ESP32-C3 web controller sketch above.
 
-```cpp
-/**
- * @author     李不胖谁胖 (Bilibili)
- * @version    1.0.0
- * @date       2024-01-20
- */
-#include <Adafruit_PWMServoDriver.h>
-// Servo shield controller class - assumes default address 0x40
-Adafruit_PWMServoDriver pwm = Adafruit_PWMServoDriver();
-// Tilt the head
-double servo_0_min_angle = 0;
-double servo_0_max_angle = 120;
-double servo_0_current_angle = 0;
-
-// Turn the head
-double servo_1_min_angle = 45;
-double servo_1_max_angle = 165;
-double servo_1_current_angle = 105;
-
-// Tilt the neck
-double servo_2_min_angle = 0;
-double servo_2_max_angle = 50;
-double servo_2_current_angle = 0;
-
-// Move the left arm
-double servo_5_min_angle = 20;
-double servo_5_max_angle = 100;
-double servo_5_current_angle = 100;
-
-// Move the right arm
-double servo_7_min_angle = 100;
-double servo_7_max_angle = 180;
-double servo_7_current_angle = 100;
-
-// Move forward
-void handleForward(){
-  digitalWrite(6, HIGH);
-  digitalWrite(7, LOW);
-  digitalWrite(8, HIGH);
-  digitalWrite(9, LOW);
-}
-
-// Reverse
-void handleFallback(){
-  digitalWrite(6, LOW);
-  digitalWrite(7, HIGH);
-  digitalWrite(8, LOW);
-  digitalWrite(9, HIGH);
-}
-
-// Turn left
-void handleTurnLeft(){
-  digitalWrite(6, HIGH);
-  digitalWrite(7, LOW);
-  digitalWrite(8, LOW);
-  digitalWrite(9, HIGH);
-}
-
-// Turn right
-void handleTurnRight(){
-  digitalWrite(6, LOW);
-  digitalWrite(7, HIGH);
-  digitalWrite(8, HIGH);
-  digitalWrite(9, LOW);
-}
-
-// Stop
-void handleStop(){
-  digitalWrite(6, HIGH);
-  digitalWrite(7, HIGH);
-  digitalWrite(8, HIGH);
-  digitalWrite(9, HIGH);
-}
-
-// Move the servo
-void slowSetServoPulse(uint8_t n, double step, double current, double min, double max) {
-    double min_pulse = getServoPulse(min);
-    double max_pulse = getServoPulse(max);
-    double current_pulse = getServoPulse(current);
-    double target_pulse = getServoPulse(current + step);
-    Serial.print("min_pulse:");
-    Serial.println(min_pulse);
-    Serial.print("max_pulse:");
-    Serial.println(max_pulse);
-    Serial.print("target_pulse:");
-    Serial.println(target_pulse);
-    Serial.print("current_pulse:");
-    Serial.println(current_pulse);
-    if(current_pulse == target_pulse){
-      Serial.println("current_pulse == target_pulse:");
-       return;
-    }
-
-    if(target_pulse > max_pulse || target_pulse < min_pulse){
-      Serial.println("outof_pulse:");
-       return;
-    }
-
-    if(current_pulse > target_pulse){
-      for(int pulseLength = (int)(current_pulse - 1); pulseLength >= target_pulse ; pulseLength--){
-        pwm.setPWM(n, 0, pulseLength);
-        //servo_1_current_angle = pulseLength;
-        Serial.print("--current_pulse:");
-        Serial.println(pulseLength);
-        delay(6);
-      }
-    }
-    if(current_pulse < target_pulse){
-      for(int pulseLength = (int)(current_pulse + 1); pulseLength <= target_pulse ; pulseLength++){
-        pwm.setPWM(n, 0, pulseLength);
-        //servo_1_current_angle = pulseLength;
-        Serial.print("++current_pulse:");
-        Serial.println(pulseLength);
-        delay(6);
-      }
-    }
-       Serial.print("servo:");
-       Serial.println(n);
-       Serial.print("current_angle:");
-    if(n==0){
-      servo_0_current_angle += step;
-       Serial.println(servo_0_current_angle);
-    }
-    if(n==1){
-      servo_1_current_angle += step;
-       Serial.println(servo_1_current_angle);
-    }
-    if(n==2){
-      servo_2_current_angle += step;
-       Serial.println(servo_2_current_angle);
-    }
-    if(n==5){
-      servo_5_current_angle += step;
-       Serial.println(servo_5_current_angle);
-    }
-    if(n==7){
-      servo_7_current_angle += step;
-       Serial.println(servo_7_current_angle);
-    }
-    delay(100);
-}
-
- double getServoPulse(double angle) {
-  double pulse = angle;
-   pulse = pulse/90 + 0.5;
-   double pulselength;
-   pulselength = 1000000;   // 1,000,000 us per second
-   pulselength /= 50;   // 50 Hz
-   pulselength /= 4096;  // 12 bits of resolution
-   pulse *= 1000;
-   pulse /= pulselength;
-   Serial.print("getServoPulse pulse:");
-   Serial.println(pulse);
-   return pulse;
- }
-
- // Set the angle of a 9 g servo
- void servo_9g_write(uint8_t n,int Angle)
- {
-   double pulse = Angle;
-   pulse = pulse/90 + 0.5;
-   setServoPulse(n,pulse);// Map 0–180 degrees to a 0.5–2.5 ms pulse
- }
-
-  void setServoPulse(uint8_t n, double pulse) {
-   double pulselength;
-   pulselength = 1000000;   // 1,000,000 us per second
-   pulselength /= 50;   // 50 Hz
-   pulselength /= 4096;  // 12 bits of resolution
-   pulse *= 1000;
-   pulse /= pulselength;
-   Serial.print("pulse:");
-   Serial.println(pulse);
-   pwm.setPWM(n, 0, pulse);
- }
-
- void demoAction(){
- slowSetServoPulse(0, 90-servo_0_current_angle, servo_0_current_angle,servo_0_min_angle,servo_0_max_angle);
- slowSetServoPulse(1, 75-servo_1_current_angle, servo_1_current_angle,servo_1_min_angle,servo_1_max_angle);
- slowSetServoPulse(5, 50-servo_5_current_angle, servo_5_current_angle,servo_5_min_angle,servo_5_max_angle);
- slowSetServoPulse(7, 100-servo_7_current_angle, servo_7_current_angle,servo_7_min_angle,servo_7_max_angle);
- delay(1000);
- slowSetServoPulse(0, 0-servo_0_current_angle, servo_0_current_angle,servo_0_min_angle,servo_0_max_angle);
- slowSetServoPulse(1, 135-servo_1_current_angle, servo_1_current_angle,servo_1_min_angle,servo_1_max_angle);
- slowSetServoPulse(5, 100-servo_5_current_angle, servo_5_current_angle,servo_5_min_angle,servo_5_max_angle);
- slowSetServoPulse(7, 150-servo_7_current_angle, servo_7_current_angle,servo_7_min_angle,servo_7_max_angle);
- delay(2000);
- slowSetServoPulse(0, 90-servo_0_current_angle, servo_0_current_angle,servo_0_min_angle,servo_0_max_angle);
- slowSetServoPulse(1, 75-servo_1_current_angle, servo_1_current_angle,servo_1_min_angle,servo_1_max_angle);
- slowSetServoPulse(5, 50-servo_5_current_angle, servo_5_current_angle,servo_5_min_angle,servo_5_max_angle);
- slowSetServoPulse(7, 100-servo_7_current_angle, servo_7_current_angle,servo_7_min_angle,servo_7_max_angle);
- delay(1000);
- slowSetServoPulse(0, 0-servo_0_current_angle, servo_0_current_angle,servo_0_min_angle,servo_0_max_angle);
- slowSetServoPulse(1, 135-servo_1_current_angle, servo_1_current_angle,servo_1_min_angle,servo_1_max_angle);
- slowSetServoPulse(5, 100-servo_5_current_angle, servo_5_current_angle,servo_5_min_angle,servo_5_max_angle);
- slowSetServoPulse(7, 150-servo_7_current_angle, servo_7_current_angle,servo_7_min_angle,servo_7_max_angle);
- delay(2000);
-}
-
-// Handle a movement command
-void handleMotorAction(char commend){
-  if(commend == '\n' || commend == '\r'){
-    return;
-  }
-  Serial.print("commend:");
-  Serial.print(commend);
-  Serial.println();
-
-  switch (commend){
-    case 'w':
-      // Forward command
-      handleForward();
-        break;
-    case 's':
-      // Reverse command
-      handleFallback();
-        break;
-    case 'a':
-      // Turn left
-      handleTurnLeft();
-        break;
-    case 'd':
-      // Turn right
-      handleTurnRight();
-        break;
-    case 'q':
-      // Stop command
-      handleStop();
-        break;
-    case 'k':
-      // Raise the neck
-      slowSetServoPulse(2, -25, servo_2_current_angle,servo_2_min_angle,servo_2_max_angle);
-        break;
-    case 'i':
-      // Lower the neck
-      slowSetServoPulse(2, 25, servo_2_current_angle,servo_2_min_angle,servo_2_max_angle);
-        break;
-    case 'j':
-      // Turn the head left
-      slowSetServoPulse(1, -30, servo_1_current_angle,servo_1_min_angle,servo_1_max_angle);
-        break;
-    case 'l':
-      // Turn the head right
-      slowSetServoPulse(1, 30, servo_1_current_angle,servo_1_min_angle,servo_1_max_angle);
-        break;
-    case 'r':
-      // Tilt the head up
-      slowSetServoPulse(0, 40, servo_0_current_angle,servo_0_min_angle,servo_0_max_angle);
-        break;
-    case 'f':
-      // Tilt the head down
-     slowSetServoPulse(0, -40, servo_0_current_angle,servo_0_min_angle,servo_0_max_angle);
-        break;
-    case 't':
-      // Raise the left arm
-      slowSetServoPulse(5, -20, servo_5_current_angle,servo_5_min_angle,servo_5_max_angle);
-        break;
-    case 'g':
-      // Lower the left arm
-      slowSetServoPulse(5, 20, servo_5_current_angle,servo_5_min_angle,servo_5_max_angle);
-        break;
-    case 'y':
-      // Raise the right arm
-      slowSetServoPulse(7, 20, servo_7_current_angle,servo_7_min_angle,servo_7_max_angle);
-        break;
-    case 'h':
-      // Lower the right arm
-      slowSetServoPulse(7, -20, servo_7_current_angle,servo_7_min_angle,servo_7_max_angle);
-        break;
-    case 'z':
-      // Play track 4
-      //myDFPlayer.playMp3Folder(4);
-        break;
-    case '1':
-      // Play track 6
-      //myDFPlayer.playMp3Folder(6);
-        break;
-    case '2':
-      // Run motion sequence 1
-      demoAction();
-        break;
-    case '3':
-      // Reset to the starting position
-      resetServo();
-        break;
-    default:
-        // Ignore unrecognized commands
-        break;
-  }
-}
-
-void initMotor(){
-  // Configure pins 6, 7, 8, and 9
-  pinMode(6, OUTPUT);
-  pinMode(7, OUTPUT);
-  pinMode(8, OUTPUT);
-  pinMode(9, OUTPUT);
-  // Start with the tracks stopped by setting all four motor inputs HIGH
-  digitalWrite(6, HIGH);
-  digitalWrite(7, HIGH);
-  digitalWrite(8, HIGH);
-  digitalWrite(9, HIGH);
-}
-
-// Reset the joints
-void resetServo(){
-  slowSetServoPulse(0, 0-servo_0_current_angle, servo_0_current_angle,servo_0_min_angle,servo_0_max_angle);
-  slowSetServoPulse(1, 105-servo_1_current_angle, servo_1_current_angle,servo_1_min_angle,servo_1_max_angle);
-  slowSetServoPulse(2, 0-servo_2_current_angle, servo_2_current_angle,servo_2_min_angle,servo_2_max_angle);
-  slowSetServoPulse(5, 100-servo_5_current_angle, servo_5_current_angle,servo_5_min_angle,servo_5_max_angle);
-  slowSetServoPulse(7, 100-servo_7_current_angle, servo_7_current_angle,servo_7_min_angle,servo_7_max_angle);
-}
-void servoSetUp(){
-  servo_9g_write(0,0);// Tilt the head
-  servo_9g_write(1,105);// Turn the head
-  servo_9g_write(2,0);// Tilt the neck
-  // servo_9g_write(3,0);// Move the right eye
-  // servo_9g_write(4,0);// Move the left eye
-  servo_9g_write(5,100);// Move the left arm
-  servo_9g_write(7,100);// Move the right arm
-}
-void initServo(){
-  // Communicate with servo shield (Analog servos run at ~60Hz)
-	pwm.begin();
-	pwm.setPWMFreq(50);
-  servoSetUp();
-}
-
-void setup() {
-  // put your setup code here, to run once:
-  // Initialize the serial port
-  Serial.begin(115200);
-  initMotor();
-  initServo();
-  servoSetUp();
-}
-
-void loop() {
-  // put your main code here, to run repeatedly:
-  // Read incoming serial commands and move the robot accordingly
-  if (Serial.available() > 0) {
-    char commend =  Serial.read();
-     handleMotorAction(commend);
-  }
-}
-```
+[Earlier example on Baidu Netdisk](https://pan.baidu.com/s/1U4rW1MrFWgN5JhVQwd_Qtg?pwd=rghc)
 
 ## 4. Optional modules
 
