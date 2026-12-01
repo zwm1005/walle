@@ -85,49 +85,53 @@ void setLed() {
   }
 }
 
-// 处理瓦力眼睛红色激光灯
-void handlerRedLed(String msg) {
-  String ledLow = "0";
-  String ledHigh = "1";
-  if (ledHigh == msg) {
-    digitalWrite(10, HIGH);
-  }
-  if (ledLow == msg) {
-    digitalWrite(10, LOW);
-  }
-}
-
 // mqtt回调
 void callback(char *topic, byte *payload, unsigned int length) {
   Serial.print("Message arrived in topic: ");
   Serial.println(topic);
   Serial.print("Message:");
-  String msg = "";
-  for (int i = 0; i < length; i++) {
-    msg.concat((char)payload[i]);
-  }
-  Serial.println(msg);
+  Serial.write(payload, length);
+  Serial.println();
   // 解析JSON消息
-  StaticJsonDocument<256> doc;                            // 创建一个静态大小为 256 字节的 JsonDocument 对象
-  DeserializationError error = deserializeJson(doc, msg); // 直接反序列化，移除 new char[] 以修复内存泄漏
+  StaticJsonDocument<256> doc;
+  DeserializationError error = deserializeJson(doc, payload, length);
   if (error) {
     Serial.print("deserializeJson() failed with code ");
     Serial.println(error.c_str());
     return;
   }
-  String commend = doc.containsKey("command")
-                       ? doc["command"].as<String>()
-                       : doc["commend"].as<String>(); // 兼容 "command"(正确) 与 "commend"(历史拼写)
-  String value = doc["value"];                        // 获取年龄属性值
-  Serial.print("指令: ");
-  Serial.println(commend);
-  Serial.print("参数值: ");
-  Serial.println(value);
-  // 处理瓦力眼睛红色激光灯
-  handlerRedLed(commend);
-  // 向arduino uno透传指令
-  Serial1.println(commend);
-  // 板载Led交替闪亮
+  // 网页使用 command 或旧拼写 commend。Uno 每次只执行一个字节。
+  JsonString command = doc.containsKey("command") ? doc["command"].as<JsonString>()
+                                                  : doc["commend"].as<JsonString>();
+  if (command.size() != 1) {
+    return;
+  }
+
+  char action = command.c_str()[0];
+  switch (action) {
+  case '0':
+  case '1':
+    digitalWrite(10, action == '1' ? HIGH : LOW);
+    break; // 完整版 Uno 也使用 '1' 播放音效。
+  case 'i': // 网页抬头 → Uno 抬头
+    action = 'r';
+    break;
+  case 'k': // 低头
+    action = 'f';
+    break;
+  case 'f': // 伸颈
+    action = 'k';
+    break;
+  case 'r': // 收颈
+    action = 'i';
+    break;
+  default:
+    // n/m 控制完整版 Uno 的眼部舵机，z 播放音效。
+    if (action == '\0' || strchr("wsadqjltgyh23nmz", action) == nullptr) {
+      return;
+    }
+  }
+  Serial1.println(action);
   setLed();
 }
 

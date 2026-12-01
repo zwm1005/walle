@@ -173,6 +173,8 @@ void setServoPulse(uint8_t n, double pulse) {
 }
 
 void demoAction() {
+  // 演示期间舵机动作会阻塞串口处理，先将履带停稳。
+  handleStop();
   slowSetServoPulse(0, 90 - servo_0_current_angle, servo_0_current_angle, servo_0_min_angle,
                     servo_0_max_angle);
   slowSetServoPulse(1, 75 - servo_1_current_angle, servo_1_current_angle, servo_1_min_angle,

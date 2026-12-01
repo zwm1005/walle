@@ -25,9 +25,9 @@
 | 合宙 ESP32-C3 | [ESP32_Motor_H5.ino](firmware/ESP32_Motor_H5/ESP32_Motor_H5.ino) | 接收网页 MQTT 指令，经串口转发给 Uno | PubSubClient、ArduinoJson、EspSoftwareSerial |
 
 1. 在 ESP32-C3 工程目录内把 [secrets.example.h](firmware/ESP32_Motor_H5/secrets.example.h) 复制为 `secrets.h`。填入 Wi-Fi 名称、密码和自己的 `MQTT_TOPIC`。如果使用自建 MQTT 服务，也在这里填写服务器地址、端口和账号。
-2. Uno 在 Arduino IDE 中选 **Arduino Uno**。合宙 ESP32-C3 选 **ESP32C3 Dev Module**，将 **Flash Mode** 设为 **DIO**，**USB CDC On Boot** 设为 **Enabled**。分别编译并上传。
+2. Uno 在 Arduino IDE 中选 **Arduino Uno**。合宙 ESP32-C3 选 **ESP32C3 Dev Module**，将 **Flash Mode** 设为 **DIO**。使用 CH343 转串口查看日志时，将 **USB CDC On Boot** 设为 **Disabled**。使用芯片原生 USB 时设为 **Enabled**。分别编译并上传。
 3. 上传完成后，将 ESP32-C3 的 **GPIO1（TX）** 接 Uno 的 **D0（RX）**，两板共地。此版本只需单向传递指令，串口波特率为 **115200**。
-4. 网页连接同一 MQTT 服务。使用作者的网页时，在 Topic 输入框填写你的 B 站 UID，固件中的完整主题为 `bili/你的UID`。首次联调可先架空履带，确认前进和停止都能响应。这版 Uno 收到停止指令 `q` 才会主动停车，遥控断线时不会自动停车。
+4. 网页连接同一 MQTT 服务。使用作者的网页时，在 Topic 输入框填写你的 B 站 UID，固件中的完整主题为 `bili/你的UID`。首次联调可先架空履带，确认前进和停止都能响应。停止指令 `q` 会停车，启动演示 `2` 也会先停住履带。如果遥控在行驶中断线，履带仍会继续转动。
 
 #### 物料清单(BOM)
 
@@ -121,7 +121,7 @@ https://arduino.me/packages/esp32.json
 
   4.安装 ESP32、ESP8266 开发板库，直接点击分享的对应库的exe文件安装既可
 
-  5.安装USB串口驱动，这个要看你所使用的开发板上下载芯片的型号，合宙的ESP32 C3要安装CH343驱动，常见的是CH34X、CP21XX芯片等，文件里分享了这两种，如果没有的话请搜索你开发板的串口芯片型号，下载对应驱动后安装。
+  5.安装USB串口驱动，这个要看你所使用的开发板上下载芯片的型号，带 CH343 的合宙 ESP32-C3 需要安装 CH343 驱动，常见的是CH34X、CP21XX芯片等，文件里分享了这两种，如果没有的话请搜索你开发板的串口芯片型号，下载对应驱动后安装。
 
 ##### 1.2 使用Blinker App 作为控制端
 
@@ -179,7 +179,7 @@ EspSoftwareSerial
 >
 > 1.Flash Mode选择 "DIO" 模式。
 >
-> 2.USB CDC On Boot 选择 "Enabled" 方便串口调试。
+> 2. 通过 CH343 串口查看日志时，**USB CDC On Boot** 选 **Disabled**，通过 ESP32-C3 原生 USB 查看日志时选 **Enabled**。[乐鑫 USB CDC 说明](https://docs.espressif.com/projects/arduino-esp32/en/latest/tutorials/cdc_dfu_flash.html)
 >
 > 3.按住板载boot键上电进入下载模式，此时两个板载led微亮。
 >
@@ -961,25 +961,18 @@ void loop() {
 
 ### 三、舵机控制
 
-舵机控制使用的是PCA9685 16路舵机驱动板
+Uno 通过 I²C 控制 PCA9685。VCC 给驱动板逻辑供电，V+ 给舵机供电。[Adafruit 接线说明](https://learn.adafruit.com/16-channel-pwm-servo-driver/hooking-it-up)
 
+| PCA9685 引脚 | 连接位置 |
+| --- | --- |
+| SDA / SCL | Uno A4 / A5 |
+| VCC | Uno 5V（逻辑供电） |
+| V+ | 从 5 V 降压模块的正输出单独引线，电源需能提供多个舵机同时动作的电流 |
+| GND | 接降压模块负输出，与 Uno 和 ESP32-C3 共地 |
 
+网页遥控版使用 **CH0** 控制头部俯仰、**CH1** 控制左右转头、**CH2** 控制颈部、**CH5** 控制左臂、**CH7** 控制右臂。网页的 `i/k` 控制抬头/低头，`f/r` 控制伸颈/收颈。
 
-下面是电路连接图：
-
-```c++
-PCA9685舵机驱动板                   Arduino UNO开发板
-
-  GND     --------------------------      GND
-
-  SCL     --------------------------      A5
-
-  SDA     --------------------------      A4
-
-  VCC     --------------------------      5V
-
-
-```
+装舵臂前先让每个舵机空载回到程序的初始位置。断电安装舵臂，再逐个小幅试动，确认装配后的机械限位。
 
 安装 **Adafruit PWM Servo Driver Library** 及其依赖后，打开 [Uno 主控源码](firmware/WalleUno/WalleUno.ino)。该工程包含履带和舵机控制，可直接搭配上面的 ESP32-C3 网页遥控工程使用。
 

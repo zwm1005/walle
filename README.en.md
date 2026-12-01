@@ -22,9 +22,9 @@ Download and extract the repository ZIP, or clone the repository. Open each sket
 | LuatOS ESP32-C3 | [ESP32_Motor_H5.ino](firmware/ESP32_Motor_H5/ESP32_Motor_H5.ino) | Receives MQTT commands from the web controller and forwards them to the Uno over UART | PubSubClient, ArduinoJson, EspSoftwareSerial |
 
 1. In the ESP32-C3 sketch folder, copy [secrets.example.h](firmware/ESP32_Motor_H5/secrets.example.h) to `secrets.h`. Fill in your Wi-Fi name, password, and a unique `MQTT_TOPIC`. If you run your own broker, set its host, port, and credentials here too.
-2. In the Arduino IDE, select **Arduino Uno** for the Uno. For the LuatOS board, select **ESP32C3 Dev Module**, set **Flash Mode** to **DIO**, and enable **USB CDC On Boot**. Compile and upload each sketch.
+2. In the Arduino IDE, select **Arduino Uno** for the Uno. For the LuatOS board, select **ESP32C3 Dev Module** and set **Flash Mode** to **DIO**. Set **USB CDC On Boot** to **Disabled** if you read serial logs through a CH343 USB-to-serial port, or **Enabled** if you use the ESP32-C3’s native USB port. Compile and upload each sketch.
 3. After uploading, connect **GPIO1 (TX)** on the ESP32-C3 to **D0 (RX)** on the Uno and connect the grounds. Commands travel one way at **115200 baud**.
-4. Connect the web controller to the same broker. On the author's controller, enter your Bilibili UID in the topic field and use `bili/YOUR_BILIBILI_UID` as the full topic in the firmware. For the first test, lift the tracks clear of the ground and check that forward and stop both work. The Uno needs a stop command (`q`) to halt the tracks and will continue driving if the remote disconnects.
+4. Connect the web controller to the same broker. On the author's controller, enter your Bilibili UID in the topic field and use `bili/YOUR_BILIBILI_UID` as the full topic in the firmware. For the first test, lift the tracks clear of the ground and check that forward and stop both work. The stop command (`q`) halts the tracks. Starting a demo (`2`) also stops them before the servos move. If the remote disconnects while the robot is driving, the tracks keep moving.
 
 ## Bill of materials
 
@@ -99,7 +99,7 @@ https://arduino.me/packages/esp32.json
 
 3. Install the Blinker library. If installation from the IDE fails, use the offline package. [Setup guide](https://www.diandeng.tech/doc/getting-start-esp32-wifi) · [Blinker website](https://www.diandeng.tech/home) · [Blinker on GitHub](https://github.com/blinker-iot) · [Offline ZIP](https://www.diandeng.tech/sdk/blinker-library-0.3.10230510.zip)
 4. Install board support for the ESP32 and ESP8266. If you're using the shared Windows installers, run the corresponding `.exe` for each board family.
-5. Install the USB-to-serial driver for the chip on your board. The Hezhou (LuatOS) ESP32-C3 used here needs the CH343 driver. The shared files also include drivers for common CH34x and CP21xx chips. If yours uses a different chip, look up its part number and install the matching driver.
+5. Install the USB-to-serial driver for the chip on your board. LuatOS ESP32-C3 boards with a CH343 USB-to-serial chip need the CH343 driver. The shared files also include drivers for common CH34x and CP21xx chips. If yours uses a different chip, look up its part number and install the matching driver.
 
 ### 1.2 Control WALL-E with the Blinker app
 
@@ -157,7 +157,7 @@ EspSoftwareSerial
 Follow this sequence when flashing the LuatOS ESP32-C3.
 
 1. Set **Flash Mode** to **DIO**.
-2. Set **USB CDC On Boot** to **Enabled** so you can use the Serial Monitor for debugging.
+2. For the Serial Monitor, set **USB CDC On Boot** to **Disabled** for the CH343 port or **Enabled** for the ESP32-C3’s native USB port. [Espressif USB CDC guide](https://docs.espressif.com/projects/arduino-esp32/en/latest/tutorials/cdc_dfu_flash.html)
 3. Hold the onboard **BOOT** button while applying power to enter download mode. Both onboard LEDs should glow dimly.
 4. If the LEDs stay dim after the upload, press **RESET** or power-cycle the board.
 
@@ -896,15 +896,18 @@ void loop() {
 
 ## 3. Servo control
 
-The PCA9685 16-channel board drives the servos. Connect it to the Uno as shown below.
+The Uno controls the PCA9685 over I²C. VCC powers the driver logic and V+ powers the servos. [Adafruit wiring guide](https://learn.adafruit.com/16-channel-pwm-servo-driver/hooking-it-up)
 
-```text
-PCA9685 servo driver                  Arduino Uno
-  GND     --------------------------      GND
-  SCL     --------------------------      A5
-  SDA     --------------------------      A4
-  VCC     --------------------------      5V
-```
+| PCA9685 pin | Connection |
+| --- | --- |
+| SDA / SCL | Uno A4 / A5 |
+| VCC | Uno 5V (logic supply) |
+| V+ | Run a separate lead from the positive output of the regulated 5 V buck converter. Size the supply for several servos moving at once. |
+| GND | Connect the converter’s negative output, Uno ground, and ESP32-C3 ground together. |
+
+The web firmware uses **CH0** for head tilt, **CH1** for head rotation, **CH2** for the neck, **CH5** for the left arm, and **CH7** for the right arm. On the web controller, `i/k` tilt the head up/down and `f/r` extend/retract the neck.
+
+Let each unloaded servo move to its programmed starting position before fitting its horn. Disconnect power to fit the horns, then test each joint in small increments to check its mechanical limits.
 
 Install **Adafruit PWM Servo Driver Library** and its dependencies, then open the [Uno sketch](firmware/WalleUno/WalleUno.ino). It controls both the tracks and the servos and works with the ESP32-C3 web controller sketch above.
 
